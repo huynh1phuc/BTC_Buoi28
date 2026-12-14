@@ -1,0 +1,131 @@
+@page "/them-nhan-vien"
+@layout HomePageMaster
+@using Microsoft.AspNetCore.SignalR.Client
+@inject NavigationManager _nav
+@implements IAsyncDisposable
+
+<div class="container my-4" style="max-width: 700px">
+    <h3>Thêm nhân viên</h3>
+
+    @if (thongBaoLoi != "")
+    {
+        <div class="alert alert-danger">@thongBaoLoi</div>
+    }
+
+    <EditForm Model="@nv" OnValidSubmit="Them">
+        <DataAnnotationsValidator />
+
+        <div class="mb-3">
+            <label class="form-label">Mã nhân viên</label>
+            <input type="number" class="form-control" @bind="nv.MaNhanVien" />
+            <ValidationMessage For="@(() => nv.MaNhanVien)" class="text-danger" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Tên nhân viên</label>
+            <input class="form-control" @bind="nv.TenNhanVien" />
+            <ValidationMessage For="@(() => nv.TenNhanVien)" class="text-danger" />
+        </div>
+
+        <div class="row">
+            <div class="col-md-8 mb-3">
+                <label class="form-label">Chức vụ</label>
+                <select class="form-select" @bind="nv.ChucVu" @bind:after="CapNhatHeSo">
+                    <option value="">-- Chọn chức vụ --</option>
+                    <option value="Sếp">Sếp</option>
+                    <option value="Trưởng phòng">Trưởng phòng</option>
+                    <option value="Nhân viên">Nhân viên</option>
+                </select>
+                <ValidationMessage For="@(() => nv.ChucVu)" class="text-danger" />
+            </div>
+            <div class="col-md-4 mb-3">
+                <label class="form-label">Hệ số chức vụ</label>
+                <input class="form-control" value="@nv.HeSoChucVu" readonly />
+            </div>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Lương cơ bản (1.000.000 – 20.000.000)</label>
+            <input type="number" class="form-control" @bind="nv.LuongCoBan" />
+            <ValidationMessage For="@(() => nv.LuongCoBan)" class="text-danger" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Số giờ làm trong tháng (80 – 200)</label>
+            <input type="number" class="form-control" @bind="nv.SoGioLamTrongThang" />
+            <ValidationMessage For="@(() => nv.SoGioLamTrongThang)" class="text-danger" />
+        </div>
+
+        <button type="submit" class="btn btn-success" disabled="@dangGui">Thêm nhân viên</button>
+        <a class="btn btn-secondary ms-2" href="/nhan-vien">Quay lại</a>
+    </EditForm>
+</div>
+
+@code {
+    HubConnection? _hub;
+    NhanVienWSDTO nv = new NhanVienWSDTO();
+    string thongBaoLoi = "";
+    bool dangGui = false;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _hub = new HubConnectionBuilder()
+            .WithUrl(_nav.ToAbsoluteUri("/nhanvien-hub"))
+            .Build();
+
+        try
+        {
+            await _hub.StartAsync();
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = "Không kết nối được Hub: " + ex.Message;
+            StateHasChanged();
+        }
+    }
+
+    void CapNhatHeSo()
+    {
+        if (nv.ChucVu == "Sếp") nv.HeSoChucVu = 3;
+        else if (nv.ChucVu == "Trưởng phòng") nv.HeSoChucVu = 2;
+        else if (nv.ChucVu == "Nhân viên") nv.HeSoChucVu = 1;
+        else nv.HeSoChucVu = 0;
+    }
+
+    // OnValidSubmit: chỉ chạy khi form đã hợp lệ
+    async Task Them()
+    {
+        if (_hub == null || _hub.State != HubConnectionState.Connected)
+        {
+            thongBaoLoi = "Chưa kết nối được tới Hub, vui lòng thử lại.";
+            return;
+        }
+
+        thongBaoLoi = "";
+        dangGui = true;
+
+        try
+        {
+            string loi = await _hub.InvokeAsync<string>("InsertNhanVien", nv);
+            if (loi != "")
+            {
+                thongBaoLoi = loi;
+                dangGui = false;
+                return;
+            }
+            _nav.NavigateTo("/nhan-vien");
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = "Thêm thất bại: " + ex.Message;
+            dangGui = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_hub is not null) await _hub.DisposeAsync();
+    }
+}

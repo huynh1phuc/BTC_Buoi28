@@ -1,0 +1,26 @@
+<nav class="navbar navbar-expand navbar-dark bg-dark px-3">
+    <NavLink class="navbar-brand" href="/" Match="NavLinkMatch.All">Cybersoft</NavLink>
+    <ul class="navbar-nav me-auto">
+        <li class="nav-item dropdown">
+            <button type="button" class="nav-link dropdown-toggle" @onclick="DoiTrangThaiMenu">SignalR</button>
+            <div class="dropdown-menu @(moMenuSignalR ? "show" : "")" @onclick="DongMenu">
+                <NavLink class="dropdown-item" href="/nhan-vien">CRUD Nhân viên</NavLink>
+                <NavLink class="dropdown-item" href="/them-nhan-vien">Thêm nhân viên</NavLink>
+            </div>
+        </li>
+    </ul>
+</nav>
+
+@code {
+    bool moMenuSignalR = false;
+
+    void DoiTrangThaiMenu()
+    {
+        moMenuSignalR = !moMenuSignalR;
+    }
+
+    void DongMenu()
+    {
+        moMenuSignalR = false;
+    }
+}

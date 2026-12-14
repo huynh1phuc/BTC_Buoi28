@@ -1,0 +1,239 @@
+@page "/sua-nhan-vien/{Ma:int}"
+@layout HomePageMaster
+@using Microsoft.AspNetCore.SignalR.Client
+@inject NavigationManager _nav
+@implements IAsyncDisposable
+
+<div class="container my-4" style="max-width: 700px">
+    <h3>Sửa nhân viên (mã @Ma)</h3>
+
+    @if (dangKetNoiLai)
+    {
+        <div class="alert alert-warning">Đang kết nối lại…</div>
+    }
+
+    @if (thongBaoLoi != "")
+    {
+        <div class="alert alert-danger">@thongBaoLoi</div>
+    }
+
+    @if (khongTimThay)
+    {
+        <div class="alert alert-warning">Không tìm thấy nhân viên có mã @Ma.</div>
+        <a class="btn btn-secondary" href="/nhan-vien">Quay lại danh sách</a>
+    }
+    else if (nv == null)
+    {
+        <p>Đang tải dữ liệu nhân viên...</p>
+    }
+    else
+    {
+        if (daBiXoa)
+        {
+            <div class="alert alert-danger">Nhân viên này vừa bị xoá ở tab khác, không thể cập nhật nữa.</div>
+        }
+
+        <p class="text-muted fst-italic">
+            Gõ ở tab này thì tab khác đang sửa cùng mã sẽ đổi theo (chưa lưu).
+            Bấm "Cập nhật" mới lưu lên API.
+        </p>
+
+        <EditForm Model="@nv" OnValidSubmit="CapNhat">
+            <DataAnnotationsValidator />
+
+            <div class="mb-3">
+                <label class="form-label">Mã nhân viên</label>
+                <input class="form-control" value="@nv.MaNhanVien" disabled />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Tên nhân viên</label>
+                <input class="form-control" @bind="nv.TenNhanVien" @bind:event="oninput"
+                       @bind:after="GuiBanNhap" />
+                <ValidationMessage For="@(() => nv.TenNhanVien)" class="text-danger" />
+            </div>
+
+            <div class="row">
+                <div class="col-md-8 mb-3">
+                    <label class="form-label">Chức vụ</label>
+                    <select class="form-select" @bind="nv.ChucVu" @bind:after="DoiChucVu">
+                        <option value="">-- Chọn chức vụ --</option>
+                        @if (CoChucVuCu())
+                        {
+                            <option value="@chucVuCu">@chucVuCu (chức vụ cũ, hệ số @heSoCu)</option>
+                        }
+                        <option value="Sếp">Sếp</option>
+                        <option value="Trưởng phòng">Trưởng phòng</option>
+                        <option value="Nhân viên">Nhân viên</option>
+                    </select>
+                    <ValidationMessage For="@(() => nv.ChucVu)" class="text-danger" />
+                </div>
+                <div class="col-md-4 mb-3">
+                    <label class="form-label">Hệ số chức vụ</label>
+                    <input class="form-control" value="@nv.HeSoChucVu" readonly />
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Lương cơ bản (1.000.000 – 20.000.000)</label>
+                <input type="number" class="form-control" @bind="nv.LuongCoBan" @bind:event="oninput"
+                       @bind:after="GuiBanNhap" />
+                <ValidationMessage For="@(() => nv.LuongCoBan)" class="text-danger" />
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Số giờ làm trong tháng (80 – 200)</label>
+                <input type="number" class="form-control" @bind="nv.SoGioLamTrongThang" @bind:event="oninput"
+                       @bind:after="GuiBanNhap" />
+                <ValidationMessage For="@(() => nv.SoGioLamTrongThang)" class="text-danger" />
+            </div>
+
+            <button type="submit" class="btn btn-primary" disabled="@(daBiXoa || dangGui)">Cập nhật</button>
+            <a class="btn btn-secondary ms-2" href="/nhan-vien">Quay lại</a>
+        </EditForm>
+    }
+</div>
+
+@code {
+    [Parameter] public int Ma { get; set; }
+
+    NhanVienWSDTO? nv;
+    HubConnection? _hub;
+    bool khongTimThay = false;
+    bool dangGui = false;
+    string thongBaoLoi = "";
+
+    // Chức vụ, hệ số đang lưu trên API, để giữ được dữ liệu cũ kiểu "DEV" hệ số 4
+    string chucVuCu = "";
+    double heSoCu = 0;
+    bool daBiXoa = false;
+    bool dangKetNoiLai = false;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _hub = new HubConnectionBuilder()
+            .WithUrl(_nav.ToAbsoluteUri("/nhanvien-hub"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        // Bản đã lưu: khi load trang, hoặc khi có tab bấm Cập nhật
+        _hub.On<NhanVienWSDTO>("ReceiveNhanVien", async data =>
+        {
+            if (data == null || data.MaNhanVien != Ma) return;
+            nv = data;
+            chucVuCu = data.ChucVu ?? "";
+            heSoCu = data.HeSoChucVu;
+            khongTimThay = false;
+            await InvokeAsync(StateHasChanged);
+        });
+
+        // Bản nháp: có tab đang gõ
+        _hub.On<string, NhanVienWSDTO>("ReceiveEditingNhanVien", async (connId, data) =>
+        {
+            if (connId == _hub?.ConnectionId) return;   // chính mình gửi
+            if (data == null || data.MaNhanVien != Ma) return;
+            nv = data;
+            await InvokeAsync(StateHasChanged);
+        });
+
+        // Mã không tồn tại (API trả 404)
+        _hub.On<int>("NhanVienNotFound", async ma =>
+        {
+            if (ma != Ma) return;
+            khongTimThay = true;
+            await InvokeAsync(StateHasChanged);
+        });
+
+        // Nâng cao 1: nhân viên này vừa bị xoá ở tab khác
+        _hub.On<int>("NhanVienDeleted", async ma =>
+        {
+            if (ma != Ma) return;
+            daBiXoa = true;
+            await InvokeAsync(StateHasChanged);
+        });
+
+        _hub.Reconnecting += async loi =>
+        {
+            dangKetNoiLai = true;
+            await InvokeAsync(StateHasChanged);
+        };
+
+        _hub.Reconnected += async connId =>
+        {
+            dangKetNoiLai = false;
+            await InvokeAsync(StateHasChanged);
+        };
+
+        try
+        {
+            await _hub.StartAsync();
+            await _hub.InvokeAsync("GetNhanVienById", Ma);
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = "Không lấy được dữ liệu: " + ex.Message;
+            StateHasChanged();
+        }
+    }
+
+    bool CoChucVuCu()
+    {
+        return chucVuCu != "" && chucVuCu != "Sếp" && chucVuCu != "Trưởng phòng" && chucVuCu != "Nhân viên";
+    }
+
+    void CapNhatHeSo()
+    {
+        if (nv == null) return;
+
+        if (nv.ChucVu == "Sếp") nv.HeSoChucVu = 3;
+        else if (nv.ChucVu == "Trưởng phòng") nv.HeSoChucVu = 2;
+        else if (nv.ChucVu == "Nhân viên") nv.HeSoChucVu = 1;
+        else if (CoChucVuCu() && nv.ChucVu == chucVuCu) nv.HeSoChucVu = heSoCu;
+        else nv.HeSoChucVu = 0;
+    }
+
+    async Task DoiChucVu()
+    {
+        CapNhatHeSo();
+        await GuiBanNhap();
+    }
+
+    // Gửi bản nháp lên Hub mỗi khi form thay đổi
+    async Task GuiBanNhap()
+    {
+        if (_hub == null || _hub.State != HubConnectionState.Connected || nv == null) return;
+        await _hub.InvokeAsync("EditingNhanVien", nv);
+    }
+
+    async Task CapNhat()
+    {
+        if (_hub == null || nv == null || daBiXoa) return;
+
+        thongBaoLoi = "";
+        dangGui = true;
+
+        try
+        {
+            string loi = await _hub.InvokeAsync<string>("UpdateNhanVien", nv);
+            if (loi != "")
+            {
+                thongBaoLoi = loi;
+                dangGui = false;
+                return;
+            }
+            _nav.NavigateTo("/nhan-vien");
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = "Cập nhật thất bại: " + ex.Message;
+            dangGui = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_hub is not null) await _hub.DisposeAsync();
+    }
+}

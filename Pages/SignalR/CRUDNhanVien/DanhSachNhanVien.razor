@@ -1,0 +1,217 @@
+@page "/nhan-vien"
+@layout HomePageMaster
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.SignalR.Client
+@inject NavigationManager _nav
+@implements IAsyncDisposable
+
+<div class="container my-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h3 class="m-0">Danh sách nhân viên</h3>
+        <div>
+            <span class="badge bg-success me-2">Đang có @soNguoiOnline người online</span>
+            <a class="btn btn-primary" href="/them-nhan-vien">+ Thêm nhân viên</a>
+        </div>
+    </div>
+
+    @if (dangKetNoiLai)
+    {
+        <div class="alert alert-warning">Đang kết nối lại…</div>
+    }
+
+    @if (thongBaoLoi != "")
+    {
+        <div class="alert alert-danger">@thongBaoLoi</div>
+    }
+
+    <div class="row g-2 mb-3">
+        <div class="col-md-6">
+            <input class="form-control" placeholder="Tìm theo tên nhân viên..."
+                   @bind="tuKhoa" @bind:event="oninput" />
+        </div>
+        <div class="col-md-3">
+            <select class="form-select" @bind="xepLoaiCanLoc">
+                <option value="">Tất cả xếp loại</option>
+                <option value="Xuất sắc">Xuất sắc</option>
+                <option value="Giỏi">Giỏi</option>
+                <option value="Khá">Khá</option>
+                <option value="Trung bình">Trung bình</option>
+            </select>
+        </div>
+    </div>
+
+    @if (!daTaiXong)
+    {
+        <p>Đang tải danh sách...</p>
+    }
+    else
+    {
+        var danhSachHienThi = LocDanhSach();
+
+        <p class="text-muted">Hiển thị @danhSachHienThi.Count / @danhSach.Length nhân viên</p>
+
+        <table class="table table-bordered table-hover align-middle">
+            <thead class="table-dark">
+                <tr>
+                    <th>Mã</th>
+                    <th>Tên nhân viên</th>
+                    <th>Chức vụ</th>
+                    <th>Hệ số</th>
+                    <th>Lương cơ bản</th>
+                    <th>Giờ làm</th>
+                    <th>Tổng lương</th>
+                    <th>Xếp loại</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var nv in danhSachHienThi)
+                {
+                    <tr>
+                        <td>@nv.MaNhanVien</td>
+                        <td>@nv.TenNhanVien</td>
+                        <td>@nv.ChucVu</td>
+                        <td>@nv.HeSoChucVu</td>
+                        <td>@DinhDangTien(nv.LuongCoBan)</td>
+                        <td>@nv.SoGioLamTrongThang</td>
+                        <td>@TinhTongLuong(nv)</td>
+                        <td>@XepLoai(nv)</td>
+                        <td class="text-nowrap">
+                            <a class="btn btn-warning btn-sm" href="/sua-nhan-vien/@nv.MaNhanVien">Sửa</a>
+                            @if (maDangXoa == nv.MaNhanVien)
+                            {
+                                <button class="btn btn-danger btn-sm"
+                                        @onclick="() => Xoa(nv.MaNhanVien)">Chắc chắn xoá?</button>
+                                <button class="btn btn-light btn-sm"
+                                        @onclick="() => maDangXoa = null">Huỷ</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-outline-danger btn-sm"
+                                        @onclick="() => maDangXoa = nv.MaNhanVien">Xoá</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    HubConnection? _hub;
+    NhanVienWSDTO[] danhSach = [];
+    bool daTaiXong = false;
+    int? maDangXoa;
+    string thongBaoLoi = "";
+    int soNguoiOnline = 0;
+    bool dangKetNoiLai = false;
+    string tuKhoa = "";
+    string xepLoaiCanLoc = "";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _hub = new HubConnectionBuilder()
+            .WithUrl(_nav.ToAbsoluteUri("/nhanvien-hub"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        // Đăng ký On<T> trước StartAsync để không lỡ sự kiện đầu tiên
+        _hub.On<NhanVienWSDTO[]>("ReceiveAllNhanVien", async ds =>
+        {
+            if (ds != null)
+            {
+                danhSach = ds;
+            }
+            daTaiXong = true;
+            await InvokeAsync(StateHasChanged);
+        });
+
+        _hub.On<int>("SoNguoiOnline", async so =>
+        {
+            soNguoiOnline = so;
+            await InvokeAsync(StateHasChanged);
+        });
+
+        _hub.Reconnecting += async loi =>
+        {
+            dangKetNoiLai = true;
+            await InvokeAsync(StateHasChanged);
+        };
+
+        _hub.Reconnected += async connId =>
+        {
+            dangKetNoiLai = false;
+            await InvokeAsync(StateHasChanged);
+            if (_hub != null)
+            {
+                await _hub.InvokeAsync("GetAllNhanVien");
+            }
+        };
+
+        try
+        {
+            await _hub.StartAsync();
+            await _hub.InvokeAsync("GetAllNhanVien");
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = "Không lấy được dữ liệu: " + ex.Message;
+            StateHasChanged();
+        }
+    }
+
+    async Task Xoa(int ma)
+    {
+        maDangXoa = null;
+        thongBaoLoi = "";
+        if (_hub == null) return;
+
+        try
+        {
+            thongBaoLoi = await _hub.InvokeAsync<string>("DeleteNhanVien", ma);
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = "Xoá thất bại: " + ex.Message;
+        }
+    }
+
+    string DinhDangTien(double soTien)
+    {
+        return soTien.ToString("N0", new CultureInfo("vi-VN")) + " đ";
+    }
+
+    string TinhTongLuong(NhanVienWSDTO nv)
+    {
+        double tongLuong = nv.LuongCoBan * nv.HeSoChucVu;
+        return DinhDangTien(tongLuong);
+    }
+
+    string XepLoai(NhanVienWSDTO nv)
+    {
+        if (nv.SoGioLamTrongThang >= 120) return "Xuất sắc";
+        if (nv.SoGioLamTrongThang >= 100) return "Giỏi";
+        if (nv.SoGioLamTrongThang >= 80) return "Khá";
+        return "Trung bình";
+    }
+
+    // Nâng cao 3: lọc trên mảng đã nhận, không gọi lại API
+    List<NhanVienWSDTO> LocDanhSach()
+    {
+        string tuKhoaThuong = tuKhoa.Trim().ToLower();
+
+        return danhSach
+            .Where(nv => tuKhoaThuong == "" || (nv.TenNhanVien ?? "").ToLower().Contains(tuKhoaThuong))
+            .Where(nv => xepLoaiCanLoc == "" || XepLoai(nv) == xepLoaiCanLoc)
+            .ToList();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_hub is not null) await _hub.DisposeAsync();
+    }
+}
